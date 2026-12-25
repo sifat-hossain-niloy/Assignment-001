@@ -4,18 +4,16 @@ from pathlib import Path
 
 import requests
 
+from gerrit import get_json
+
 
 def fetch_change(change_number: int) -> dict:
-    url = f"https://review.opendev.org/changes/{change_number}"
-    change = {}
+    path = f"/changes/{change_number}"
     with requests.Session() as session:
-        session.headers["Accept"] = "application/json"
-        for endpoint in ("detail", "messages", "comments"):
-            response = session.get(f"{url}/{endpoint}", timeout=30)
-            response.raise_for_status()
-            # Gerrit prefixes JSON responses with an anti-XSSI line.
-            change[endpoint] = json.loads(response.content.removeprefix(b")]}'\n"))
-    return change
+        return {
+            "detail": get_json(session, f"{path}/detail"),
+            "comments": get_json(session, f"{path}/comments"),
+        }
 
 
 def main():
