@@ -1,0 +1,22 @@
+# Python environments and local settings
+.venv/
+venv/
+.env
+.env.*
+!.env.example
+
+# Python caches and build outputs
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+build/
+dist/
+
+# Downloaded Gerrit responses
+/data/
+
+# macOS
+.DS_Store
