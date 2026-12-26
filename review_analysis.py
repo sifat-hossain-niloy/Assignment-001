@@ -33,15 +33,15 @@ def spearman(reports, predictor, permutations=0):
     return rho, (extreme + 1) / (permutations + 1)
 
 
-def group_summary(reports, group_column):
-    groups = reports.groupby(group_column, observed=False)[METRIC]
+def group_summary(reports, group_column, *, metric=METRIC):
+    groups = reports.groupby(group_column, observed=False)[metric]
     result = groups.agg(reports="size", total_comments="sum", mean="mean", median="median",
                         with_feedback=lambda counts: (counts > 0).sum())
     result["feedback_percent"] = 100 * result["with_feedback"] / result["reports"]
     return result
 
 
-def box_plot(reports, summary, label, period, *, title, unit):
+def box_plot(reports, summary, label, period, *, title, unit, metric=METRIC, xlabel=None):
     fig, ax = figure(
         title,
         "Dark bars show medians, orange diamonds show means and circles show outliers.",
@@ -52,9 +52,10 @@ def box_plot(reports, summary, label, period, *, title, unit):
     fig.subplots_adjust(right=0.78, top=0.655)
     labels = []
     for i, (name, row) in enumerate(summary.iterrows()):
-        values = reports.loc[reports[summary.index.name] == name, METRIC]
+        values = reports.loc[reports[summary.index.name] == name, metric]
         suffix = unit if name == "1" else unit + "s"
-        labels.append(f"{name} {suffix}  (n = {len(values):,})")
+        group_label = f"{name} {suffix}" if unit else name.title()
+        labels.append(f"{group_label}  (n = {len(values):,})")
         if values.empty:
             continue
         boxes = ax.boxplot(
@@ -79,6 +80,8 @@ def box_plot(reports, summary, label, period, *, title, unit):
             fontsize=11, weight="bold")
     ax.set_yticks(range(len(labels)), labels)
     ax.set_ylim(len(labels) - 0.5, -0.6)
-    comment_axis(ax, 0, int(reports[METRIC].max()))
+    comment_axis(ax, 0, int(reports[metric].max()))
+    if xlabel:
+        ax.set_xlabel(xlabel, color=INK, labelpad=10)
     ax.grid(axis="x", color=GRID)
     return fig
