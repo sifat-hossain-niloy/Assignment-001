@@ -5,6 +5,8 @@ post is either inline or general. Replies overlap those two groups. A thread
 is a distinct root with at least one included post, including standalone posts.
 Owner discussion (even a short answer) is counted separately from reviewer
 acknowledgements. Uncertain records are held out for manual inspection.
+Disclosed AI assistance on a reviewer's post is tracked separately from
+automated accounts. A standalone note about authorship is not feedback.
 """
 
 import argparse
@@ -15,6 +17,7 @@ from collections import Counter, defaultdict
 from itertools import islice
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import NamedTuple
 
 
 # OpenDev account IDs are stable across display-name changes.
@@ -23,40 +26,91 @@ BOT_IDS = {
     14384: "Quobyte CI",
     26471: "Software Factory CI",
     34420: "openstack lightbits",
+    34853: "NetApp-CI",
+    # https://review.opendev.org/accounts/38903/detail and Nale change 1011682
+    38903: "Archon Spren (review agent)",
+    38816: "Sword Nimi (coding agent)",
 }
-UNVERIFIED_IDS = {38903: "Archon Spren"}
 VOTES = re.compile(r"(?:[\w.-]+[+-]\d+|-[A-Za-z][\w.-]*)")
+# Only strip structured notices, never an entire post that mentions copied votes.
+VOTE_NOTICE = re.compile(
+    r"^(?:Copied votes on follow-up patch sets have been updated|Copied Votes|Outdated Votes):"
+    r"(?:\n\* [\w.-]+[+-]\d+[^\n]*)+",
+    re.MULTILINE | re.IGNORECASE,
+)
 SUMMARY = re.compile(r"^\((\d+) comments?\)$", re.MULTILINE | re.IGNORECASE)
 READY = "This change is ready for review."
 LEGACY_EVENT = re.compile(
-    r"^(?:Uploaded patch set \d+\.|Change has been successfully merged\.?|"
-    r"Abandoned|Restored|Set Work In Progress|Set Ready For Review)(?:\n|$)"
+    r"(?:(?:Uploaded|Published edit on) patch set \d+(?:: Commit message was updated)?\.|"
+    r"Change has been successfully merged\.?|Set Work In Progress|Set Ready For Review)"
 )
+# Match complete responses. An acknowledgement can also introduce a code suggestion.
 ACK = re.compile(
-    r"(?:thanks(?: a lot)?|thank you|lgtm|looks good(?: to me)?|done|ack|ok(?:ay)?|"
-    r"much appreciated|thanks all for (?:working on )?this)"
-    r"(?:[\s,.!]+(?:thanks|thank you|lgtm|much appreciated))*"
+    r"(?:thanks(?: a lot)?|thank you|lgtm|looks good(?: to me)?|done|ack(?:nowledged)?|"
+    r"ok(?:ay)?|cool|yep|agreed|makes sense|sounds good|what \w+ said|"
+    r"much appreciated|thanks all for (?:working on )?this|"
+    r"thanks for the (?:quick |fast )?turna(?:ro|or)und)"
+    r"(?:[\s,.!]+(?:thanks|thank you|lgtm|much appreciated|makes sense|looks good(?: to me)?))*"
     r"(?:\s+@\S+)?[\s,.!]*", re.IGNORECASE
 )
-POSSIBLE_BOT = re.compile(r"\b(?:bot|ci|jenkins|automation|robot)\b|\w+[-_]bot\b", re.I)
+# These describe voting logistics only. A reason about the implementation, a
+# backport or a requested change must not be discarded just because it has a vote.
+VOTE_COORDINATION = re.compile(
+    r"(?:dropping to (?:a )?\+1 so we can merge (?:everything|the series) "
+    r"(?:at once|together)(?:[.,] lgtm(?: though)?)?|"
+    r"(?:ack[,.]? )?\+1 for now,? (?:i can|i'?ll) (?:flip|upgrade) to \+2 "
+    r"(?:after the answer|once ci reports)(?: =\))?|"
+    r"(?:code looks (?:ok|good)\. )?merging based on \d+ \+1 (?:from )?"
+    r"(?:[\w-]+ )?(?:team|developers|reviewers)|single[- ]approving (?:a )?gate fix)"
+    r"[.!]*", re.I
+)
+POSSIBLE_BOT = re.compile(
+    r"\b(?:bot|ci|jenkins|automation|robot|review agent|coding agent)\b|\w+[-_]bot\b", re.I
+)
+AI_DISCLOSURE = re.compile(r"\bAI-assisted review\b|\breview was drafted with an AI assistant\b", re.I)
+ATTRIBUTION_ONLY = re.compile(
+    r"(?:correction to my previous note|correction|note): the review was drafted with "
+    r"an AI assistant(?: \([^()\n]+\))?(?:, not [\w -]+)?[.!]?", re.I
+)
+
+
+class MessageText(NamedTuple):
+    text: str
+    votes: str = ""
+    summary_count: int | None = None
+    ready: bool = False
+    vote_notice: bool = False
 
 
 def clean_message(text):
     """Remove only Gerrit metadata. Keep prose accompanying votes and summaries."""
-    text, header = re.subn(r"^Patch Set \d+:[ \t]*", "", text.strip(), count=1)
+    text, header = re.subn(r"^Patch Set \d+:[ \t]*", "", text.strip().replace("\r\n", "\n"), count=1)
     first, _, rest = text.partition("\n")
     votes = ""
     if (header or first.startswith(("Code-Review", "Workflow", "Verified"))) and (
         first.strip() and all(VOTES.fullmatch(word) for word in first.split())
     ):
         votes, text = first.strip(), rest
+    text, notices = VOTE_NOTICE.subn("", text.strip())
     text = text.strip()
     ready = text.split("\n")[-1] == READY
     if ready:
         text = text.removesuffix(READY).strip()
     summary = SUMMARY.search(text)
     count = int(summary[1]) if summary else None
-    return SUMMARY.sub("", text).strip(), votes, count, ready
+    return MessageText(SUMMARY.sub("", text).strip(), votes, count, ready, bool(notices))
+
+
+def split_command(text):
+    """Separate a general CI trigger from any discussion on following lines."""
+    first, _, rest = text.partition("\n")
+    first = first.strip()
+    if not re.fullmatch(r"recheck(?:[ :,-].*)?|check experimental", first, re.I):
+        return "", text
+    # Keep instructions or questions on the same line as a recheck request.
+    if re.search(r"\?$|\b(?:please \w+|should|could we|can you|we need to)\b", first, re.I):
+        return "", text
+    return first, rest.strip()
 
 
 def thread_root(comment, by_id):
@@ -78,8 +132,11 @@ def classify(row, linked):
         return "uncertain", "Missing record ID"
     if tag.startswith("autogenerated:gerrit:"):
         return "system", f"Gerrit event {tag}"
-    if row["source"] == "message" and LEGACY_EVENT.match(row["raw_text"]):
-        return "system", "Gerrit status event"
+    if row["source"] == "message":
+        if LEGACY_EVENT.fullmatch(text) or text.partition("\n")[0] in {"Abandoned", "Restored"}:
+            return "system", "Gerrit status event"
+        if row["vote_notice"] and not text and row["summary_count"] is None:
+            return "system", "Gerrit copied or outdated vote notification"
     if row["summary_count"] is not None and row["summary_count"] != len(linked):
         return "uncertain", "Announced count differs from linked comment count"
     if not text and row["summary_count"] is not None:
@@ -96,6 +153,8 @@ def classify(row, linked):
         if marker.startswith("autogenerated:") and not marker.startswith("autogenerated:gerrit:"):
             return "bot", f"Automated post tagged {marker}"
     if not text:
+        if row["ci_command"]:
+            return "operational", "CI command without discussion"
         if row["ready_notice"]:
             return "system", "Ready-for-review notice"
         if row["votes"]:
@@ -105,20 +164,25 @@ def classify(row, linked):
         return "uncertain", "Missing author or change owner ID"
     if not row["thread_root_id"]:
         return "uncertain", "Reply has a missing parent or a cyclic link"
-    if author in UNVERIFIED_IDS:
-        return "uncertain", f"Automation status unverified for {UNVERIFIED_IDS[author]} ({author})"
-    if POSSIBLE_BOT.search(row["author_name"]) or re.match(
+    if POSSIBLE_BOT.search(row["author_name"] + " " + row["display_name"]) or re.match(
         r"^(Build (succeeded|failed|successful)|Starting gate jobs)", text, re.I
     ):
         return "uncertain", "Possible unmarked automation"
-    if re.match(r"^recheck\b", text, re.I):
-        if "\n" in text and not re.search(r"(?m)^\s+(File |Traceback)", text):
-            return "uncertain", "Recheck command with additional lines"
-        return "operational", "CI recheck command"
+    if ATTRIBUTION_ONLY.fullmatch(text):
+        return "metadata", "Review attribution correction without technical feedback"
+    if row["ci_command"] and text.startswith(('File "', "Traceback (most recent call last)")):
+        if "\n\n" in text:
+            return "uncertain", "CI diagnostic followed by additional text"
+        return "operational", "CI command with diagnostic output only"
     if author == row["owner_id"]:
         return "author", "Written by the change owner"
+    if VOTE_COORDINATION.fullmatch(" ".join(text.split())):
+        return "operational", "Voting or merge coordination only"
     if ACK.fullmatch(text):
         return "acknowledgement", "Reviewer acknowledgement without further feedback"
+    if (re.fullmatch(r"yes[ .!]*", text, re.I) and row["scope"] == "general"
+            and not row["in_reply_to"] and "Code-Review+" in row["votes"] + row["linked_votes"]):
+        return "acknowledgement", "Standalone agreement accompanying a positive vote"
     if text.lower().strip(" .!") in {"yes", "no", "+1", "+2", "-1", "-2"} or not re.search(r"\w", text):
         return "uncertain", "Short response needs context"
     kind = "reply" if row["in_reply_to"] else "post"
@@ -133,45 +197,58 @@ def classify_report(raw):
     if not isinstance(messages, list) or not isinstance(raw.get("comments"), dict):
         raise ValueError(f"Incomplete discussion for change {detail['_number']}")
 
-    records = [("message", "", m) for m in messages]
-    message_tags = {m["id"]: m.get("tag") or "" for m in messages if m.get("id")}
+    records, parents = [], {}
+    for message in messages:
+        body = clean_message(message.get("message", ""))
+        records.append(("message", "", message, body))
+        if message.get("id"):
+            parents[message["id"]] = (message, body.votes)
     by_id, linked = {}, defaultdict(list)
     comment_texts = set()
     for path, comments in raw["comments"].items():
         for comment in comments:
-            records.append(("comment", path, comment))
+            body = MessageText(comment.get("message", "").strip())
+            records.append(("comment", path, comment, body))
             author_id = (comment.get("author") or {}).get("_account_id")
-            comment_texts.add((author_id, comment.get("message", "").strip()))
+            comment_texts.add((author_id, body.text))
             if comment.get("id"):
                 by_id[comment["id"]] = comment
             if comment.get("change_message_id"):
                 linked[comment["change_message_id"]].append(comment)
 
     seen_ids, seen_text = set(), {}
-    for source, path, item in sorted(records, key=lambda r: r[2].get("date") or r[2].get("updated", "")):
+    records.sort(key=lambda r: r[2].get("date") or r[2].get("updated", ""))
+    for source, path, item, body in records:
         author = item.get("author") or {}
         record_id = item.get("id")
         is_message = source == "message"
         children = linked.get(record_id, []) if is_message else []
         original = item.get("message", "")
-        text, votes, count, ready = original.strip(), "", None, False
-        if is_message:
-            text, votes, count, ready = clean_message(original)
+        parent_id = item.get("change_message_id")
+        parent, parent_votes = parents.get(parent_id, ({}, ""))
+        scope = "general" if path in ("", "/PATCHSET_LEVEL") else "inline"
+        command, text = split_command(body.text) if scope == "general" else ("", body.text)
         row = {
             "change_number": detail["_number"], "project": detail["project"],
             "source": source, "record_id": record_id,
             "decision": "", "category": "", "reason": "",
-            "scope": "general" if path in ("", "/PATCHSET_LEVEL") else "inline",
+            "scope": scope,
             "author_id": author.get("_account_id"), "author_name": author.get("name", ""),
+            "display_name": author.get("display_name") or "",
             "owner_id": owner, "timestamp_utc": item.get("date") or item.get("updated"),
             "patch_set": item.get("patch_set", item.get("_revision_number")),
             "file_path": path, "line": item.get("line"), "side": item.get("side"),
             "in_reply_to": item.get("in_reply_to"),
             "thread_root_id": record_id if is_message else thread_root(item, by_id),
-            "change_message_id": item.get("change_message_id"),
-            "linked_message_tag": message_tags.get(item.get("change_message_id"), ""),
+            "change_message_id": parent_id,
+            "linked_message_tag": parent.get("tag") or "",
+            "linked_votes": parent_votes,
             "linked_comment_count": len(children) if is_message else None,
-            "summary_count": count, "votes": votes, "ready_notice": ready,
+            "summary_count": body.summary_count, "votes": body.votes, "ready_notice": body.ready,
+            "vote_notice": body.vote_notice, "ci_command": command,
+            "ai_assistance_disclosed": bool(
+                AI_DISCLOSURE.search(original) or AI_DISCLOSURE.search(parent.get("message", ""))
+            ),
             "tag": item.get("tag") or "", "author_tags": " ".join(author.get("tags", [])),
             "clean_text": text, "raw_text": original,
         }
@@ -213,6 +290,7 @@ def aggregate(rows):
         "vote_only_count": categories["vote"],
         "summary_count": categories["summary"],
         "operational_count": categories["operational"],
+        "metadata_count": categories["metadata"],
         "duplicate_count": categories["duplicate"],
         "empty_count": categories["empty"],
         "uncertain_count": categories["uncertain"],
@@ -223,9 +301,9 @@ def aggregate(rows):
 
 AUDIT_COLUMNS = (
     "change_number project decision category reason source scope record_id author_id "
-    "author_name owner_id timestamp_utc patch_set file_path line side in_reply_to thread_root_id "
+    "author_name display_name owner_id timestamp_utc patch_set file_path line side in_reply_to thread_root_id "
     "change_message_id linked_message_tag linked_comment_count summary_count votes ready_notice tag author_tags "
-    "clean_text raw_text"
+    "linked_votes vote_notice ci_command ai_assistance_disclosed clean_text raw_text"
 ).split()
 
 
