@@ -4,7 +4,8 @@ Only rows marked 'included' contribute to review_comment_count. Each included
 post is either inline or general. Replies overlap those two groups. A thread
 is a distinct root with at least one included post, including standalone posts.
 Owner discussion (even a short answer) is counted separately from reviewer
-acknowledgements. Uncertain records are held out for manual inspection.
+acknowledgements and non-owner implementation updates. Uncertain records are
+held out for manual inspection.
 Disclosed AI assistance on a reviewer's post is tracked separately from
 automated accounts. A standalone note about authorship is not feedback.
 """
@@ -14,6 +15,7 @@ import csv
 import json
 import re
 from collections import Counter, defaultdict
+from datetime import datetime, timedelta
 from itertools import islice
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -46,13 +48,54 @@ LEGACY_EVENT = re.compile(
 )
 # Match complete responses. An acknowledgement can also introduce a code suggestion.
 ACK = re.compile(
-    r"(?:thanks(?: a lot)?|thank you|lgtm|looks good(?: to me)?|done|ack(?:nowledged)?|"
+    r"(?:thanks(?: a lot)?|thank you|lgtm|ltgm|looks good(?: to me)?|done|ack(?:nowledged)?|"
     r"ok(?:ay)?|cool|yep|agreed|makes sense|sounds good|what \w+ said|"
     r"much appreciated|thanks all for (?:working on )?this|"
     r"thanks for the (?:quick |fast )?turna(?:ro|or)und)"
     r"(?:[\s,.!]+(?:thanks|thank you|lgtm|much appreciated|makes sense|looks good(?: to me)?))*"
     r"(?:\s+@\S+)?[\s,.!]*", re.IGNORECASE
 )
+# Entire short replies only. A name after thanks is optional, but further
+# discussion, especially suggestions or questions, must survive.
+ACK_PHRASE = re.compile(
+    r"(?:lgtm|ltgm|perfect|ok(?:ay)?|(?:the )?(?:code|plan|patch|change) lgtm|"
+    r"(?:no,? )?(?:this|that|it)(?:'s| is) (?:fine|good|great)|"
+    r"looks (?:good|straight[- ]?forward)(?: to me)?|"
+    r"(?:thanks|thank you)(?: (?:@\S+|(?-i:[A-Z][\w'-]*)))?"
+    r"(?: for (?:testing|checking|reviewing|fixing|working on|addressing) "
+    r"(?:(?:it|this|that)(?: patch| change)?|(?:my |the )?comments))?)",
+    re.I,
+)
+VENDOR_TRIGGER = re.compile(r"(?:run|rerun|recheck|trigger)[-_][\w.-]+(?:\s+ci)?", re.I)
+BUILD_HEADING = re.compile(r"(?:[\w./()+-]+ ){1,10}(?:ci|jenkins|pipeline|continuous integration)[:.]?", re.I)
+BUILD_STATUS = re.compile(r"build (?:succeeded|failed|successful|aborted)(?: \([^)]+\))?[.:]?", re.I)
+SINGLE_JOB = re.compile(r"build (?:succeeded|failed|successful|aborted): [\w./+-]+: "
+                        r"logs?: https?://\S+ : (?:SUCCESS|FAILURE|ABORTED)", re.I)
+JOB_RESULT = re.compile(
+    r"[-*] [\w./+-]+ (?:https?://\S+|build/[\w-]+) : "
+    r"(?:SUCCESS|FAILURE|RETRY_LIMIT|TIMED_OUT|ABORTED|SKIPPED|POST_FAILURE)"
+    r"(?: in [\d.hms :]+(?:min)?)?(?: \(non-voting\))?", re.I,
+)
+LOG_LINK = re.compile(r"(?:(?:[\w./+-]+ ){0,4}logs?(?: \([\w ]+\))?: )?https?://\S+", re.I)
+
+
+def build_decision(text, ci_identity):
+    """Require a complete report template. A human can paste logs to explain a bug."""
+    if SINGLE_JOB.fullmatch(text):
+        return "bot", "Structured CI build status with job name, log URL and result"
+    lines = [s.strip() for s in text.splitlines() if s.strip()]
+    if lines and BUILD_HEADING.fullmatch(lines[0]):
+        lines.pop(0)
+    if not lines or not BUILD_STATUS.fullmatch(lines[0]):
+        return None
+    body = lines[1:]
+    if not all(JOB_RESULT.fullmatch(s) or LOG_LINK.fullmatch(s) for s in body):
+        return None  # Additional prose may be a diagnosis.
+    if body and (ci_identity or any(JOB_RESULT.fullmatch(s) for s in body)):
+        return "bot", "Structured CI build result with job or log details"
+    return "uncertain", "Build status without an identifiable job result"
+
+
 # These describe voting logistics only. A reason about the implementation, a
 # backport or a requested change must not be discarded just because it has a vote.
 VOTE_COORDINATION = re.compile(
@@ -63,6 +106,27 @@ VOTE_COORDINATION = re.compile(
     r"(?:code looks (?:ok|good)\. )?merging based on \d+ \+1 (?:from )?"
     r"(?:[\w-]+ )?(?:team|developers|reviewers)|single[- ]approving (?:a )?gate fix)"
     r"[.!]*", re.I
+)
+APPROVAL = re.compile(
+    r"(?:(?:single|fast|self)[- ](?:approving|tracking) (?:an? )?(?:[\w-]+ ){0,2}(?:fix|issue|patch|change)|"
+    r"(?:auto[- ]?)?generated (?:patch|change)[,. ]+(?:lgtm|looks (?:ok|good))"
+    r"(?:[,. ]+fast[- ](?:approving|tracking))?|"
+    r"(?:code )?lgtm[., ]+(?:reviewed by [\w /-]{1,50},? (?:merging|approving)|"
+    r"(?:i(?:'ll| will) |will )?(?:do |give )?\+[12] (?:after|once|when) "
+    r"(?:[\w'-]+ ){0,3}comments? (?:is|are) (?:addressed|resolved)|"
+    r"waiting (?:on|for) [\w-]+ to pass(?: to (?:bump|upgrade) to \+[12])?))"
+    r"[.!]*", re.I,
+)
+REVIEW_REQUEST = re.compile(
+    r"(?:(?:hi|hello|hey) [@\w.-]+[,!]? |@?[\w.-]+,? )?"
+    r"(?:(?:can|could|would) you )?(?:please )?(?:review|take a look at) "
+    r"(?:this|the)(?: (?:patch|change|pr))?(?: please| asap| as soon as possible)?[.?!]*", re.I,
+)
+THREAD_STATUS = re.compile(
+    r"(?:(?:marking|flagging) (?:[\w ]{1,32} as )?(?:unresolved|resolved|done)"
+    r"(?: *[-:] *(?:suggested )?(?:edit|comment|suggestion) (?:above|below))?|"
+    r"resolving (?:due to|because of) (?:formatting|duplication)|"
+    r"(?:please )?resolve (?:the |these )?merge conflicts?)[.!]*", re.I,
 )
 POSSIBLE_BOT = re.compile(
     r"\b(?:bot|ci|jenkins|automation|robot|review agent|coding agent)\b|\w+[-_]bot\b", re.I
@@ -105,12 +169,42 @@ def split_command(text):
     """Separate a general CI trigger from any discussion on following lines."""
     first, _, rest = text.partition("\n")
     first = first.strip()
+    if VENDOR_TRIGGER.fullmatch(first):
+        return first, rest.strip()
     if not re.fullmatch(r"recheck(?:[ :,-].*)?|check experimental", first, re.I):
         return "", text
     # Keep instructions or questions on the same line as a recheck request.
     if re.search(r"\?$|\b(?:please \w+|should|could we|can you|we need to)\b", first, re.I):
         return "", text
     return first, rest.strip()
+
+
+def coordination(text, general):
+    """Recognize complete logistics posts without relying on a particular project."""
+    if VOTE_COORDINATION.fullmatch(text) or THREAD_STATUS.fullmatch(text):
+        return "operational", "Voting, merge or thread coordination only"
+    if re.fullmatch(r"(?:want|need|waiting for) @?[\w.'-]+(?:'s)? "
+                    r"(?:opinion|input|review) (?:on|about) [\w -]{1,50}[.!]*", text, re.I):
+        return "uncertain", "Request for input on a topic without a clear finding"
+    if re.fullmatch(r"(?:marking|leaving|keeping) (?:[\w ]{1,28} )(?:as )?(?:open|unresolved)"
+                    r" (?:so|until) [^?!.]{1,65}[.!]?", text, re.I):
+        return "uncertain", "Thread status with context to verify"
+    if not general:
+        return None
+    if APPROVAL.fullmatch(text) or REVIEW_REQUEST.fullmatch(text):
+        return "operational", "Review invitation or approval logistics only"
+    # A request for another person's input may itself raise a specific issue.
+    # Avoid deciding from a mention or an LGTM prefix alone.
+    if len(text) < 200 and not re.search(r"\b(?:should|must|fix|add|remove|instead|fails?)\b", text, re.I):
+        if ((text.count("?") == 1 and REVIEW_REQUEST.fullmatch(text.partition("?")[0])
+             and re.match(r" *(?:because|thanks|thank you)\b", text.partition("?")[2], re.I)) or
+                re.fullmatch(r"(?:want|need|waiting for) @[\w.@/-]+(?: / @[\w.@-]+)* "
+                             r"(?:agreement|approval|review)[.!]*", text, re.I)):
+            return "uncertain", "Review request with possible additional context"
+        if re.search(r"\b(?:waiting (?:on|for) .{0,40}\bci\b|(?:upgrading|changing|adding) "
+                     r"(?:a |(?:my )?vote (?:to )?)?[+-][12]\b)", text, re.I):
+            return "uncertain", "Possible vote or CI status update"
+    return None
 
 
 def thread_root(comment, by_id):
@@ -143,7 +237,9 @@ def classify(row, linked):
         return "summary", f"Only announces {len(linked)} linked comment(s)"
     if row["source"] == "message" and text:
         for comment in linked:
-            if text == comment.get("message", "").strip():
+            if (author and (comment.get("author") or {}).get("_account_id") == author
+                    and row["patch_set"] == comment.get("patch_set")
+                    and text == comment.get("message", "").strip()):
                 return "duplicate", f"Repeats linked comment {comment.get('id')}"
     if "SERVICE_USER" in row["author_tags"].split():
         return "bot", "Gerrit SERVICE_USER account"
@@ -164,9 +260,12 @@ def classify(row, linked):
         return "uncertain", "Missing author or change owner ID"
     if not row["thread_root_id"]:
         return "uncertain", "Reply has a missing parent or a cyclic link"
-    if POSSIBLE_BOT.search(row["author_name"] + " " + row["display_name"]) or re.match(
-        r"^(Build (succeeded|failed|successful)|Starting gate jobs)", text, re.I
-    ):
+    ci_identity = bool(POSSIBLE_BOT.search(row["author_name"] + " " + row["display_name"]))
+    if row["scope"] == "general":
+        build = build_decision(text, ci_identity)
+        if build:
+            return build
+    if ci_identity or re.match(r"^Starting gate jobs", text, re.I):
         return "uncertain", "Possible unmarked automation"
     if ATTRIBUTION_ONLY.fullmatch(text):
         return "metadata", "Review attribution correction without technical feedback"
@@ -176,9 +275,15 @@ def classify(row, linked):
         return "operational", "CI command with diagnostic output only"
     if author == row["owner_id"]:
         return "author", "Written by the change owner"
-    if VOTE_COORDINATION.fullmatch(" ".join(text.split())):
-        return "operational", "Voting or merge coordination only"
-    if ACK.fullmatch(text):
+    if re.match(r"^(?:(?:forwarded )?(?:reply|response|message) from|on behalf of) [^:\n]{1,64}:", text, re.I):
+        return "uncertain", "Forwarded response with unclear original authorship"
+    compact = " ".join(text.split())
+    logistics = coordination(compact, row["scope"] == "general")
+    if logistics:
+        return logistics
+    phrases = re.split(r"[,!.;]+ +", compact.rstrip(",!.;"))
+    if (ACK.fullmatch(text) or ACK_PHRASE.fullmatch(compact.rstrip(".!")) or
+            all(ACK_PHRASE.fullmatch(s) for s in phrases)):
         return "acknowledgement", "Reviewer acknowledgement without further feedback"
     if (re.fullmatch(r"yes[ .!]*", text, re.I) and row["scope"] == "general"
             and not row["in_reply_to"] and "Code-Review+" in row["votes"] + row["linked_votes"]):
@@ -187,6 +292,120 @@ def classify(row, linked):
         return "uncertain", "Short response needs context"
     kind = "reply" if row["in_reply_to"] else "post"
     return "review", f"Non-owner {row['scope']} {kind} with independent review text"
+
+
+# Use the upload that was current at posting time. A reply can still point at
+# an older patch set, and a subsequent uploader can resume reviewing later.
+UPLOAD_TAGS = {"autogenerated:gerrit:newPatchSet", "autogenerated:gerrit:newWipPatchSet"}
+REPLY_TAG = re.compile(r"(?:^|[-_.:])review[-_.:](?:replies|responses?)$", re.I)
+CHANGE_VERBS = (r"(?:added|addressed|applied|bumped|changed|corrected|created|dropped|fixed|"
+                r"implemented|moved|removed|reordered|replaced|reworked|rewrapped|updated)")
+OWN_EDIT = re.compile(r"\b(?:I|we)(?:'ve| have| just| already| also)? " + CHANGE_VERBS +
+                      r"\b|\b(?:what changed in patch set|addressed (?:all )?(?:your |review )?comments|"
+                      r"implemented your suggestion)\b", re.I)
+EDIT_REPLY = re.compile(r"^(?:patch set \d+:\s*)?(?:done|replied|marking addressed|" + CHANGE_VERBS + r")\b", re.I)
+REVIEW_CUE = re.compile(
+    r"^(?:add|remove|avoid|replace|rename|consider|use|suggest)\b|"
+    r"\b(?:(?:can|would|could) you|you (?:should|need to)|i (?:suggest|recommend)|"
+    r"please (?!see\b)|what if|why (?:do|is|are|not)|should we|have you|how about|"
+    r"(?:this|that|it) still (?:fails?|breaks?|leaks?|crashes?)|"
+    r"(?:we|you) (?:must|should)|(?:can|could) we)\b", re.I,
+)
+
+
+def contributor_response(row, current, parent, reply):
+    """Require conversational evidence as well as a non-owner upload."""
+    if (not current or current["author_id"] != row["author_id"]
+            or not current["timestamp_utc"] or not row["timestamp_utc"]):
+        return None
+    revision = current["patch_set"]
+    if not revision or not row["patch_set"] or row["patch_set"] > revision:
+        return None
+    # Quoted replies may describe edits made by someone else.
+    text = re.sub(r"(?m)^[ \t]*>.*$", "", row["clean_text"]).strip()
+    same_batch = (parent.get("author") or {}).get("_account_id") == row["author_id"]
+    tagged = REPLY_TAG.search(row["tag"]) or (same_batch and REPLY_TAG.search(row["linked_message_tag"]))
+    reply_author = (reply.get("author") or {}).get("_account_id")
+    external_reply = reply_author and reply_author not in (row["author_id"], row["owner_id"])
+    context = f"Uploader of PS{revision}"
+    edit = OWN_EDIT.search(text) or (EDIT_REPLY.match(text) and (external_reply or tagged))
+    if REVIEW_CUE.search(text):
+        if edit or re.search(r"\b(?:can i please|i will (?:fix|try))\b", text, re.I):
+            return "uncertain", context + " mixing implementation and review cues"
+        return None
+    if (edit or tagged or external_reply) and row["timestamp_utc"] == current["timestamp_utc"]:
+        return "uncertain", context + " and edit response share a timestamp"
+    if edit:
+        if "?" in text or re.search(r"\b(?:my (?:mind|setup|checkout)|(?:found|noticed) (?:a|that))\b",
+                                    text, re.I):
+            return "uncertain", context + " may also be reporting a finding or question"
+        return "implementer", context + " describing their own edits"
+    if tagged:
+        return "uncertain", context + " in a review-reply batch without an explicit edit"
+    if external_reply and (current["streak"] > 1 or re.search(
+            r"\b(?:you are right|you asked|as requested)\b", text, re.I)):
+        return "uncertain", context + " may be answering feedback on their implementation"
+    if (current["streak"] > 1 and row["scope"] == "general" and len(text.split()) <= 15
+            and re.fullmatch(r"[\w /-]*\btested\b[\w ,/-]*\b(?:working|works|passed|ok)[.!]*", text, re.I)):
+        return "uncertain", context + " reporting a test status after consecutive uploads"
+    return None
+
+
+def linked_summary(row, batch):
+    """Evaluate a general note only against findings in the same review submission."""
+    if row["scope"] != "general" or not batch or not row["patch_set"]:
+        return None
+    if not any(item.get("id") and item["id"] != row["record_id"]
+               and (item.get("author") or {}).get("_account_id") == row["author_id"]
+               and item.get("patch_set") == row["patch_set"]
+               and item.get("message", "").strip() and not ACK.fullmatch(item["message"].strip())
+               for item in batch):
+        return None
+    text = " ".join(row["clean_text"].split())
+    if (len(text) > 180 or REVIEW_CUE.search(text) or "?" in text
+            or re.search(r"\b(?:add|remove|avoid|replace|rename|must|instead|fails?|breaks?)\b", text, re.I)):
+        return None
+    if re.fullmatch(r"(?:just |left |added )?(?:a|one|some|a few|\d+) "
+                    r"(?:inline )?(?:comments?|suggestions?|questions?|nits?)"
+                    r"(?: (?:below|inline|above))?[.!]*", text, re.I):
+        return "summary", "Only announces comments in the same Gerrit submission"
+    if re.search(r"\b(?:see .{0,16}inline|noted inline)\b|"
+                 r"^(?:just )?(?:one|a|few|two|three|\d+) (?:more )?"
+                 r"(?:nit|comment|question|suggested edit)s?\b", text, re.I):
+        return "uncertain", "Possible recap of linked feedback in the same submission"
+    return None
+
+
+def repost_key(row):
+    """Narrow formatting check for long, rapid, top-level reposts only."""
+    if (row["scope"] != "general" or row["in_reply_to"] or not row["patch_set"]
+            or not row["timestamp_utc"] or len(row["clean_text"].split()) < 40):
+        return None
+    text = row["clean_text"]
+    numbers = re.findall(r"(?m)^[ \t]*(\d{1,3})[.)][ \t]+", text)
+    if len(numbers) >= 2 and numbers == [str(i + 1) for i in range(len(numbers))]:
+        text = re.sub(r"(?m)^[ \t]*\d{1,3}[.)][ \t]+", "", text)
+    text = re.sub(r"(\x60+)([^\x60\n]+)\1", r"\2", text)
+    # Allow an omitted introductory pronoun. Preserve case, operators, values
+    # and negations. Never treat a general string similarity score as evidence.
+    text = " ".join(text.split()).removeprefix("I ")
+    return row["source"], row["author_id"], row["patch_set"], text
+
+
+def prior_repost(row, recent):
+    signature = repost_key(row)
+    if signature is None:
+        return None
+    try:
+        when = datetime.fromisoformat(row["timestamp_utc"])
+    except ValueError:
+        return None
+    if signature in recent:
+        then, record = recent[signature]
+        if timedelta() <= when - then <= timedelta(minutes=5):
+            return record
+    recent[signature] = when, row["record_id"]
+    return None
 
 
 def classify_report(raw):
@@ -210,13 +429,22 @@ def classify_report(raw):
             body = MessageText(comment.get("message", "").strip())
             records.append(("comment", path, comment, body))
             author_id = (comment.get("author") or {}).get("_account_id")
-            comment_texts.add((author_id, body.text))
+            comment_texts.add((author_id, comment.get("patch_set"), body.text))
             if comment.get("id"):
                 by_id[comment["id"]] = comment
             if comment.get("change_message_id"):
                 linked[comment["change_message_id"]].append(comment)
 
-    seen_ids, seen_text = set(), {}
+    # Bare run-foo can also be a literal identifier. A matching explicit CI
+    # invocation in this discussion provides evidence of the shorthand.
+    triggers = set()
+    for _, path, _, body in records:
+        first = body.text.partition("\n")[0].strip().casefold()
+        if path in ("", "/PATCHSET_LEVEL") and first.endswith(" ci") and VENDOR_TRIGGER.fullmatch(first):
+            triggers.add(first.split()[0])
+
+    seen_ids, seen_text, recent = set(), {}, {}
+    current = None
     records.sort(key=lambda r: r[2].get("date") or r[2].get("updated", ""))
     for source, path, item, body in records:
         author = item.get("author") or {}
@@ -253,7 +481,28 @@ def classify_report(raw):
             "clean_text": text, "raw_text": original,
         }
         category, reason = classify(row, children)
-        if is_message and category in {"review", "author"} and (row["author_id"], text) in comment_texts:
+        if (category == "operational" and not text and VENDOR_TRIGGER.fullmatch(command)
+                and " " not in command and command.casefold() not in triggers):
+            category, reason = "uncertain", "Possible CI trigger without a matching explicit CI request"
+        if is_message and (row["tag"] in UPLOAD_TAGS or (
+                not row["tag"] and category == "system" and
+                re.match(r"^(Uploaded|Published edit on) patch set ", text))):
+            streak = current["streak"] if current and current["author_id"] == row["author_id"] else 0
+            current = dict(author_id=row["author_id"], patch_set=row["patch_set"],
+                           timestamp_utc=row["timestamp_utc"], streak=streak + 1)
+        row["latest_uploader_id"] = current["author_id"] if current else None
+        row["latest_patch_set"] = current["patch_set"] if current else None
+        if category == "review":
+            response = contributor_response(row, current, parent, by_id.get(row["in_reply_to"], {}))
+            if response:
+                category, reason = response
+        if category == "review":
+            batch = children if is_message else linked.get(parent_id, [])
+            recap = linked_summary(row, batch)
+            if recap:
+                category, reason = recap
+        if (is_message and category in {"review", "author"} and
+                (row["author_id"], row["patch_set"], text) in comment_texts):
             category, reason = "uncertain", "Same author and text as a comment without a matching link"
         key = source, record_id
         if record_id and key in seen_ids:
@@ -261,12 +510,15 @@ def classify_report(raw):
         seen_ids.add(key)
         # A repeated 'Done' on another line or in another thread is a different post.
         if category in {"review", "author"}:
+            region = tuple(sorted((item.get("range") or {}).items()))
             context = (source, row["author_id"], row["patch_set"], path, row["line"],
-                       row["side"], row["in_reply_to"], text)
+                       row["side"], region, row["in_reply_to"], text)
             if context in seen_text:
                 category, reason = "uncertain", f"Possible repeated post of {seen_text[context]}"
             else:
                 seen_text[context] = record_id
+        if category == "review" and (prior := prior_repost(row, recent)):
+            category, reason = "uncertain", f"Possible rapid reformatted repost of {prior}"
         row["category"], row["reason"] = category, reason
         row["decision"] = {"review": "included", "uncertain": "uncertain"}.get(category, "excluded")
         yield row
@@ -284,6 +536,7 @@ def aggregate(rows):
         "unique_reviewer_count": len({r["author_id"] for r in reviews}),
         "author_comment_count": categories["author"],
         "author_reply_count": sum(r["category"] == "author" and bool(r["in_reply_to"]) for r in rows),
+        "implementer_count": categories["implementer"],
         "acknowledgement_count": categories["acknowledgement"],
         "bot_comment_count": categories["bot"],
         "system_event_count": categories["system"],
@@ -303,7 +556,7 @@ AUDIT_COLUMNS = (
     "change_number project decision category reason source scope record_id author_id "
     "author_name display_name owner_id timestamp_utc patch_set file_path line side in_reply_to thread_root_id "
     "change_message_id linked_message_tag linked_comment_count summary_count votes ready_notice tag author_tags "
-    "linked_votes vote_notice ci_command ai_assistance_disclosed clean_text raw_text"
+    "linked_votes vote_notice ci_command ai_assistance_disclosed latest_uploader_id latest_patch_set clean_text raw_text"
 ).split()
 
 
