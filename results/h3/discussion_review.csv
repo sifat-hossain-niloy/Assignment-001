@@ -1,0 +1,60 @@
+dataset,change_number,initial_ci_result,initial_ci_timestamp_utc,timestamp_utc,patch_set,source,record_id,file_path,after_later_pass,tied_with_later_pass,text,manual_label,reason,url
+"Full dataset  /  4,202 reports",1010162,PASSED,2026-10-13 14:25:49+00:00,2026-10-13 14:30:17+00:00,1,comment,338a863e_6f8ba607,/PATCHSET_LEVEL,False,False,"we are on 2027.1 cycle now, please backport it to stable/2026.2 first",other,Discusses backport order without explicitly mentioning a job.,https://review.opendev.org/c/openstack/nova/+/1010162/comment/338a863e_6f8ba607/
+"Full dataset  /  4,202 reports",1010162,PASSED,2026-10-13 14:25:49+00:00,2026-10-13 18:16:03+00:00,1,comment,5bdea359_3b42148f,/COMMIT_MSG,False,False,this needs to be cherry pikced porperly and that is why nova-tox-validate-backport job failing not sure why that is non voting though.,initial_nonvoting_job,Names the validation job and questions why its failure did not block the passing check.,https://review.opendev.org/c/openstack/nova/+/1010162/comment/5bdea359_3b42148f/
+"Full dataset  /  4,202 reports",1010162,PASSED,2026-10-13 14:25:49+00:00,2026-11-02 14:01:39+00:00,1,comment,68fe5660_f9a34f58,/COMMIT_MSG,True,False,"just to have the answers here as well:
+1) tox-validate-backport is intentionally not voting so that to spare a need for a recheck when the patch merges on the newer branch
+2) the UI only put the `cherry picked from [..]` lines when the patch, that is cherry picked, is merged already. (this is also a safety mechanism to avoid referencing a potentially not-merged patch)",initial_nonvoting_job,Explains the non-voting policy and how the cherry-pick reference is generated.,https://review.opendev.org/c/openstack/nova/+/1010162/comment/68fe5660_f9a34f58/
+"Full dataset  /  4,202 reports",1010162,PASSED,2026-10-13 14:25:49+00:00,2026-11-02 14:04:31+00:00,3,comment,5fc724bc_35193601,/PATCHSET_LEVEL,True,False,"I've re-applied the cherry pick from stable/2026.2 to have the proper `cherry picked from ...` lines. Otherwise the patch is the same that was the previous patch sets, and what Stephen and Ghanshyam have +2'd already. so I'm fast-approving this.",other,Explains reapplying the cherry-pick for provenance.,https://review.opendev.org/c/openstack/nova/+/1010162/comment/5fc724bc_35193601/
+"Full dataset  /  4,202 reports",1010162,PASSED,2026-10-13 14:25:49+00:00,2026-11-03 09:36:57+00:00,3,comment,3efdd667_851fe324,/PATCHSET_LEVEL,True,False,"recheck - there are new tox releases, gate should be OK again",later_ci,Mentions a later recheck after new tox releases.,https://review.opendev.org/c/openstack/nova/+/1010162/comment/3efdd667_851fe324/
+"Full dataset  /  4,202 reports",1012318,FAILED,2026-10-26 19:16:15+00:00,2026-10-27 01:57:16+00:00,1,comment,1924cc54_24791ee2,/PATCHSET_LEVEL,False,False,"We usually do manager-side changes to drop in the same change, but separating is also ok.",other,How to split the client and manager changes.,https://review.opendev.org/c/openstack/nova/+/1012318/comment/1924cc54_24791ee2/
+"Full dataset  /  4,202 reports",1012318,FAILED,2026-10-26 19:16:15+00:00,2026-10-27 01:57:16+00:00,1,comment,72f30c7e_f3a77667,nova/compute/rpcapi.py,False,False,i do not think we need to check and raise error here. nova does not allow non supported (< OLDEST_SUPPORTED_SERVICE_VERSION) compute to start.,other,Questions a compatibility check on service versions.,https://review.opendev.org/c/openstack/nova/+/1012318/comment/72f30c7e_f3a77667/
+"Full dataset  /  4,202 reports",1012318,FAILED,2026-10-26 19:16:15+00:00,2026-10-27 01:57:16+00:00,1,comment,c0bfa890_c888bb87,nova/tests/functional/integrated_helpers.py,False,False,"this seems unused now and pep8 job failing for that
+
+F401 [*] `oslo_messaging` imported but unused
+  --> nova/tests/functional/integrated_helpers.py:29:26",initial_failure,Cites the failed PEP8 job and F401 for an unused import. Other initial job failures have no diagnosis here.,https://review.opendev.org/c/openstack/nova/+/1012318/comment/c0bfa890_c888bb87/
+"Full dataset  /  4,202 reports",1012318,FAILED,2026-10-26 19:16:15+00:00,2026-10-27 01:57:16+00:00,1,comment,c84cdbc4_174a3446,releasenotes/notes/remove-compute-rpc-5x-compat-fca150bbf4d762e0.yaml,False,False,"i do not think we need release notes for this, i could not see if we did in past but let's wait for Dan/Sylvain opinion if we need it",other,Asks whether this change needs release notes.,https://review.opendev.org/c/openstack/nova/+/1012318/comment/c84cdbc4_174a3446/
+"Full dataset  /  4,202 reports",1012318,FAILED,2026-10-26 19:16:15+00:00,2026-10-29 19:59:47+00:00,2,comment,02769f9b_d9a81403,/PATCHSET_LEVEL,True,False,"Thanks, Lucas, for the updates. lgtm.",unclear,"Brief approval after updates, no specific topic.",https://review.opendev.org/c/openstack/nova/+/1012318/comment/02769f9b_d9a81403/
+"Full dataset  /  4,202 reports",1012318,FAILED,2026-10-26 19:16:15+00:00,2026-10-31 09:16:27+00:00,2,comment,ea22a61a_6cfa1a77,nova/compute/rpcapi.py,True,False,"We can drop this now, right?",other,Requests another removal on the revised patch.,https://review.opendev.org/c/openstack/nova/+/1012318/comment/ea22a61a_6cfa1a77/
+"Full dataset  /  4,202 reports",1012318,FAILED,2026-10-26 19:16:15+00:00,2026-10-31 09:16:27+00:00,2,comment,77a24ce8_9ef0ca33,nova/compute/rpcapi.py,True,False,"We probably want to remove this too, right?
+
+```suggestion
+    def pre_live_migration(self, ctxt, instance, disk, host, migrate_data):
+```",other,Suggests changing the pre_live_migration signature.,https://review.opendev.org/c/openstack/nova/+/1012318/comment/77a24ce8_9ef0ca33/
+"Full dataset  /  4,202 reports",1012318,FAILED,2026-10-26 19:16:15+00:00,2026-11-01 16:59:55+00:00,2,comment,6bbb86ae_26437bbf,/PATCHSET_LEVEL,True,False,"Ugh, looks like tox 4.67.5 has broken us here (albeit for good reason) https://github.com/tox-dev/tox/pull/4305",later_ci,"Calls out tox after new failures on patch set 2, several days after its first pass.",https://review.opendev.org/c/openstack/nova/+/1012318/comment/6bbb86ae_26437bbf/
+"Full dataset  /  4,202 reports",1012318,FAILED,2026-10-26 19:16:15+00:00,2026-11-01 17:29:07+00:00,2,comment,cf4617fe_64fd3525,/PATCHSET_LEVEL,True,False,https://github.com/tox-dev/tox/issues/4357,later_ci,Links the tox issue in that later discussion.,https://review.opendev.org/c/openstack/nova/+/1012318/comment/cf4617fe_64fd3525/
+"Full dataset  /  4,202 reports",1012318,FAILED,2026-10-26 19:16:15+00:00,2026-11-02 10:08:01+00:00,2,comment,f08f12ce_5c915b3f,nova/compute/rpcapi.py,True,False,Done in https://review.opendev.org/c/openstack/nova/+/1013414/,other,Links the follow-up change for the revised code.,https://review.opendev.org/c/openstack/nova/+/1012318/comment/f08f12ce_5c915b3f/
+"Full dataset  /  4,202 reports",1012318,FAILED,2026-10-26 19:16:15+00:00,2026-11-02 10:08:01+00:00,2,comment,9da080ef_9972dd85,nova/compute/rpcapi.py,True,False,Done in https://review.opendev.org/c/openstack/nova/+/1013414/,other,Links the follow-up on a separate comment thread.,https://review.opendev.org/c/openstack/nova/+/1012318/comment/9da080ef_9972dd85/
+"Full dataset  /  4,202 reports",1013609,PASSED,2026-11-02 23:41:50+00:00,2026-11-03 00:02:29+00:00,1,comment,e65f99a2_06a85bc1,ironic/tests/unit/common/trait_based_networking/test_base.py,False,False,"Use ddt instead... that'll show us more context as to which one failed.
+
+def _named(enum_cls):
+    return ddt.named_data(*((m.name, m) for m in enum_cls))
+
+@ddt.ddt
+class TraitBasedNetworkingBaseTestCase(base.TestCase):
+    @_named(tbn.Variables)
+    @ddt.unpack
+    def test_all_variables_parse(self, variable):
+        expr = tbn.FilterExpression.parse(f""{variable.value} == 'test'"")
+        self.assertEqual(expr._expression._variable, variable)
+
+    @_named(tbn.Comparator)
+    @ddt.unpack
+    def test_all_comparators_parse(self, comparator):
+        expr = tbn.FilterExpression.parse(
+            f""port.address {comparator.value} 'test'"")
+        self.assertEqual(expr._expression._comparator, comparator)
+
+    @_named(tbn.Operator)
+    @ddt.unpack
+    def test_all_operators_parse(self, operator):
+        expr = tbn.FilterExpression.parse(
+            f""port.address == 'test' {operator.value} port.is_port"")
+        self.assertEqual(expr._expression._operator, operator)",other,Proposes parameterized tests to identify failing inputs more clearly.,https://review.opendev.org/c/openstack/ironic/+/1013609/comment/e65f99a2_06a85bc1/
+"Full dataset  /  4,202 reports",1013609,PASSED,2026-11-02 23:41:50+00:00,2026-11-03 19:42:51+00:00,2,comment,b995f120_dccf8459,/PATCHSET_LEVEL,False,False,"pep8 failure, you need to push a new patchset =(",later_ci,Mentions PEP8 after patch set 2 failed. Patch set 1 passed.,https://review.opendev.org/c/openstack/ironic/+/1013609/comment/b995f120_dccf8459/
+"Full dataset  /  4,202 reports",1014217,PASSED,2026-11-04 22:05:03+00:00,2026-11-09 15:30:13+00:00,2,comment,d9ba8ae8_8b2c16df,sysinv/sysinv/sysinv/sysinv/common/dpll_mgr_config_template.py,True,False,"nit: ""networking.py:517 exactly"" hardcodes the line number, would be better to be ""mirrors the UDS path sysinv renders in networking.py""",other,Remove a hard-coded source line number from documentation.,https://review.opendev.org/c/starlingx/config/+/1014217/comment/d9ba8ae8_8b2c16df/
+"Full dataset  /  4,202 reports",1014217,PASSED,2026-11-04 22:05:03+00:00,2026-11-09 15:30:13+00:00,2,comment,bc8944aa_e3eb59dd,sysinv/sysinv/sysinv/sysinv/common/dpll_mgr_config_template.py,True,False,"out of scope: the <service>-<name> UDS form only applies to ptp4l/ts2phc, while synce4l uses a different socket scheme. Maybe worth a note so nobody later adds a synce channel without revisiting derive_uds_path.",other,Clarify which services use a particular socket naming convention.,https://review.opendev.org/c/starlingx/config/+/1014217/comment/bc8944aa_e3eb59dd/
+"Full dataset  /  4,202 reports",1014218,FAILED,2026-11-04 21:59:23+00:00,2026-11-09 15:39:53+00:00,2,comment,eee4e94c_c716d5dc,/PATCHSET_LEVEL,True,False,"The config / config_json mutual exclusion is only enforced one way — adding a structured 'config' key is rejected when config_json exists, but not the reverse. Woud we add the symmetric guard on the config_json side?",other,Requests symmetric exclusion between config and config_json. The author separately described a dependency fetch issue.,https://review.opendev.org/c/starlingx/config/+/1014218/comment/eee4e94c_c716d5dc/
+"Full dataset  /  4,202 reports",1014218,FAILED,2026-11-04 21:59:23+00:00,2026-11-09 19:06:30+00:00,5,comment,831a908d_6c10f439,/PATCHSET_LEVEL,True,False,"Thanks Cole, the symmetric guard in the config_json add path closes the gap.",other,Confirms the configuration validation fix.,https://review.opendev.org/c/starlingx/config/+/1014218/comment/831a908d_6c10f439/
+"Full dataset  /  4,202 reports",1015028,FAILED,2026-11-11 11:51:16+00:00,2026-11-11 12:57:02+00:00,1,comment,5c26ccfe_22c20efe,/PATCHSET_LEVEL,False,False,good catch. Could you please add some tests that catches if we remove this accidentally again?,other,Asks for regression coverage for the removed multipath check without referring to the failed job.,https://review.opendev.org/c/openstack/nova/+/1015028/comment/5c26ccfe_22c20efe/
+"Full dataset  /  4,202 reports",1015028,FAILED,2026-11-11 11:51:16+00:00,2026-11-11 14:42:48+00:00,1,comment,abdb407d_1cdb294a,/PATCHSET_LEVEL,True,False,test added as a separate patch top of thishttps://review.opendev.org/c/openstack/nova/+/1015149,other,Points to a separate regression test.,https://review.opendev.org/c/openstack/nova/+/1015028/comment/abdb407d_1cdb294a/
+"Full dataset  /  4,202 reports",1015028,FAILED,2026-11-11 11:51:16+00:00,2026-11-11 15:37:05+00:00,1,comment,31aab9b8_d3a3f3b2,nova/virt/libvirt/driver.py,True,False,ack https://review.opendev.org/c/openstack/nova/+/1008862/8/nova/virt/libvirt/driver.py#b926,unclear,Acknowledgment links the earlier removal without discussing the job.,https://review.opendev.org/c/openstack/nova/+/1015028/comment/31aab9b8_d3a3f3b2/
