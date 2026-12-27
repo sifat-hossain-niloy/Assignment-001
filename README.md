@@ -4,6 +4,8 @@ Why do some changes attract so many comments? This study covers 4,202 public Ger
 
 [Read the short report](REPORT.md) · [Browse the charts and tables](results/) · [Download the discussions](discussions.zip)
 
+The [Codex CLI session](ai-sessions/codex-cli.md) includes 24 prompts, 24 replies, 90 progress updates and 527 tool actions in order.
+
 ![Share of reports and comments by number of review comments per report](results/figures/comment_ranges.png)
 
 ## Reproduce the results
