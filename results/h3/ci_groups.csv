@@ -1,0 +1,3 @@
+dataset,initial_ci_result,reports,total_comments,mean,median,with_feedback,feedback_percent,feedback_percent_low95,feedback_percent_high95
+"Full dataset  /  4,202 reports",FAILED,840,2166,2.578571429,0,350,41.66666667,38.37801747,45.03118831
+"Full dataset  /  4,202 reports",PASSED,2478,3730,1.505246166,0,907,36.60209847,34.72753808,38.51813409

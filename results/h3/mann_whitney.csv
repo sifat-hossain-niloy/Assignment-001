@@ -1,0 +1,2 @@
+dataset,failed_n,passed_n,u_failed,u_passed,p_two_sided,rank_biserial_failed_minus_passed,probability_failed_higher_half_ties,permutations,seed,rate_difference_pp,rate_difference_low95_pp,rate_difference_high95_pp
+"Full dataset  /  4,202 reports",840,2478,1105228.5,976291.5,0.00214,0.06194367578,0.5309718379,99999,202611,5.0645682,1.258467037,8.916059146
