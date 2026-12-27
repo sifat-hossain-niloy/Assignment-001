@@ -1,7 +1,7 @@
 """H1: Do reports with larger final diffs receive more written review comments?
 
 Defaults to the first 200 reports. To rerun after preparing all reports:
-    python analyze_h1.py --csv data/analysis/all/analysis_dataset.csv
+    python analyze_h1.py --csv data/analysis/all/analysis_dataset.csv --spec-sensitivity
 """
 
 import argparse
@@ -19,7 +19,8 @@ import seaborn as sns
 import review_analysis as analysis
 from review_analysis import PERMUTATIONS, SEED
 from review_plots import (
-    INK, METRIC, MUTED, TEAL, comment_axis, dataset_label, read_reports, single_panel,
+    BLUE, INK, METRIC, MUTED, TEAL, comment_axis, dataset_label, figure, read_reports,
+    single_panel, style_axes,
 )
 
 
@@ -103,8 +104,68 @@ def box_plot(reports, summary, label, period):
                              title="Review comments by change size", unit="line")
 
 
-def generate(path, output):
+def project_sensitivity(reports):
+    """Rerank each subset independently. Identify spec repositories by project only."""
+    if "project" not in reports or reports.project.fillna("").str.strip().eq("").any():
+        raise ValueError("Specification comparison requires a project for each report")
+    specs = reports.project.str.endswith("-specs")
+    correlations, groups = [], {}
+    for scope, subset in (("all_projects", reports), ("excluding_specs", reports[~specs]),
+                          ("specs_only", reports[specs])):
+        summary = group_summary(subset)
+        positive = subset[subset[METRIC] > 0].groupby("size_group", observed=False)[METRIC]
+        summary["mean_if_feedback"] = positive.mean()
+        summary["median_if_feedback"] = positive.median()
+        groups[scope] = summary
+        if scope == "specs_only":
+            continue
+        for minimum in EDGES[:2]:
+            part = subset[subset[SIZE] >= minimum]
+            rho, _ = spearman(part)
+            correlations.append(dict(scope=scope, minimum_lines=minimum, reports=len(part),
+                                     total_comments=part[METRIC].sum(), spearman_rho=rho))
+    details = reports.loc[specs, ["change_number", "project", "size_group", SIZE, METRIC]].copy()
+    ranks = reports[METRIC].rank(ascending=False, method="min")
+    details["rank_by_comments"] = ranks[specs].astype(int)
+    details = details.sort_values(["rank_by_comments", "change_number"])
+    return pd.DataFrame(correlations), pd.concat(groups, names=["scope"]), details
+
+
+def sensitivity_plot(correlations, groups, label, period):
+    comparison = correlations[correlations.minimum_lines == 0].set_index("scope")
+    full, other = comparison.loc["all_projects"], comparison.loc["excluding_specs"]
+    subtitle = (f"Spearman’s ρ is {full.spearman_rho:.3f} across all projects and "
+                f"{other.spearman_rho:.3f} after excluding {int(full.reports - other.reports):,} "
+                "reports from specification projects.")
+    fig = figure("How specification projects affect the size comparison", subtitle, label, period,
+                 "Specification projects have names ending in “-specs”. Both series include reports with zero comments.")
+    panels = [("mean", "Mean comments per report", "%.2f"),
+              ("feedback_percent", "Reports with feedback", "%.1f%%")]
+    series = [("all_projects", "All projects", TEAL), ("excluding_specs", "Excluding specification projects", BLUE)]
+    positions = np.arange(len(LABELS))
+    for index, (metric, title, fmt) in enumerate(panels):
+        ax = fig.add_axes([0.145 + 0.425 * index, 0.17, 0.37, 0.435])
+        style_axes(ax, "x")
+        ax.set_title(title, loc="left", color=INK, fontsize=12, weight="bold", pad=12)
+        for (scope, name, color), offset in zip(series, (-0.17, 0.17)):
+            values = groups.loc[scope, metric]
+            bars = ax.barh(positions + offset, values, height=0.28, color=color,
+                           label=f"{name}  (n = {int(comparison.loc[scope, 'reports']):,})")
+            ax.bar_label(bars, fmt=fmt, padding=5, color=INK, fontsize=10)
+        ax.set_ylim(len(LABELS) - 0.5, -0.5)
+        ax.set_yticks(positions, [f"{band} lines" for band in LABELS] if not index else [])
+        ax.set_xlim(0, max(1, ax.get_xlim()[1] * 1.16))
+        if index:
+            ax.xaxis.set_major_formatter("{x:g}%")
+    fig.legend(*ax.get_legend_handles_labels(), loc="center left", bbox_to_anchor=(0.135, 0.711),
+               ncol=2, frameon=False, labelcolor=INK, fontsize=11, handlelength=1.2)
+    return fig
+
+
+def generate(path, output, *, spec_sensitivity=False):
     reports = load_data(path)
+    if spec_sensitivity:
+        correlations, groups, details = project_sensitivity(reports)
     label = dataset_label(path, len(reports))
     period = ""
     if "closed_utc" in reports:
@@ -132,6 +193,14 @@ def generate(path, output):
                       ("size_boxplot", box_plot(reports, summary, label, period))]:
         fig.savefig(output / f"{name}.png", dpi=300, facecolor="white")
         plt.close(fig)
+    if spec_sensitivity:
+        for name, table in [("sensitivity", correlations), ("sensitivity_groups", groups.reset_index()),
+                            ("spec_reports", details)]:
+            table.assign(dataset=label).to_csv(output / f"{name}.csv", index=False, float_format="%.10g")
+        print(correlations.to_string(index=False))
+        fig = sensitivity_plot(correlations, groups, label, period)
+        fig.savefig(output / "spec_sensitivity.png", dpi=300, facecolor="white")
+        plt.close(fig)
     print(f"Saved H1 results in {output}")
 
 
@@ -139,8 +208,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--csv", type=Path, default=DEFAULT_CSV, help="Input analysis_dataset.csv")
     parser.add_argument("--output-dir", type=Path, help="Default: h1/ beside the input dataset")
+    parser.add_argument("--spec-sensitivity", action="store_true",
+                        help="Also compare results after excluding projects ending in -specs")
     args = parser.parse_args()
     try:
-        generate(args.csv, args.output_dir or args.csv.parent / "h1")
+        generate(args.csv, args.output_dir or args.csv.parent / "h1",
+                 spec_sensitivity=args.spec_sensitivity)
     except (OSError, ValueError) as error:
         parser.exit(1, f"H1 analysis stopped: {error}\n")
