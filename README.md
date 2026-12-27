@@ -47,6 +47,8 @@ Check the totals after processing. The manifest contains 3,554 merged and 648 ab
 | [h2](results/h2/) | Upload history and comparisons by closure status |
 | [h3](results/h3/) | Feedback after the initial continuous integration (CI) result |
 
+The H3 script generates the primary comparison, a CI history for each eligible change and a list of comments posted after the initial result. Three supplementary tables are included in the repository. [Rerun events](results/h3/ps1_reruns.csv) list subsequent completed checks on patch set 1. [Follow-up totals](results/h3/follow_up_summary.csv) separate the first 200 reports from the full month. [Case notes](results/h3/discussion_review.csv) describe 25 comments from six selected discussions and link to the original posts.
+
 ### Collect fresh data from OpenDev
 
 To use the public [Gerrit REST API](https://review.opendev.org/Documentation/rest-api.html), start in a separate checkout with the dependencies installed and an empty `data/` directory. Run these two commands in place of the ZIP extraction step, then continue with `python classify_comments.py`.
