@@ -5,8 +5,9 @@ from pathlib import Path
 import pandas as pd
 
 from analyze_h2 import (
-    GROUP, LABELS, METRIC, PATCHES, UPLOAD, WIP, event_type,
-    group_summary, load_data, spearman, timing_summary, trace,
+    GROUP, HASHTAG, LABELS, METRIC, PATCHES, UPLOAD, WIP, event_type,
+    group_summary, load_data, resolve_uploads, revision_breakdown, spearman,
+    status_tables, timing_summary, trace, utc,
 )
 
 
@@ -101,6 +102,65 @@ class PatchSetAnalysisTests(unittest.TestCase):
         summary = timing_summary(pd.DataFrame(rows))
         self.assertEqual(summary.groupby("unit")["count"].sum().to_dict(), {"report": 1, "revision": 2})
         self.assertEqual(summary.groupby("unit").percent.sum().tolist(), [100, 100])
+
+    def test_creation_marker_requires_matching_timestamp_and_missing_first_upload(self):
+        row = dict(decision="excluded", category="system", source="message", tag=HASHTAG,
+                   patch_set="1", clean_text="Hashtag added: topic")
+        report = {"created_utc": "2026-11-01 12:00:00.000000000"}
+        start = utc(report["created_utc"])
+        marker = event(event_type(row), 1, start, HASHTAG)
+        self.assertEqual(marker["event"], "creation_candidate")
+        upload = event("upload", 1, start, UPLOAD)
+        self.assertEqual(resolve_uploads(report, [marker.copy(), upload]), [upload])
+        later = dict(marker, timestamp_utc=start + pd.Timedelta(1, unit="ns"))
+        self.assertFalse(resolve_uploads(report, [later]))
+        first, = resolve_uploads(report, [marker])
+        self.assertEqual(first["event"], "upload")
+        self.assertEqual(first["upload_evidence"], "ps1_hashtag_at_creation")
+
+    def test_legacy_revision_requires_exact_notice_and_preserves_frozen_review(self):
+        first = event("upload", 1, 1)
+        notice = dict(event("author", 2, 2, text="Patch Set 1 was rebased"), source="message")
+        for text in ("Patch Set 1 was rebased", "Uploaded patch set 2: Patch Set 1 was rebased.",
+                     "Published edit on patch set 1"):
+            events = resolve_uploads({}, [first, dict(notice, text=text)])
+            self.assertEqual(history(events, 2, 0)["timing_issue"], "")
+        for wrong in (dict(notice, source="comment"), dict(notice, text="Patch Set 4 was rebased"),
+                      dict(notice, text="Patch Set 1 was rebased to fix CI")):
+            self.assertEqual(resolve_uploads({}, [first, wrong])[1]["event"], "author")
+        tied = resolve_uploads({}, [first, dict(notice, event="review")])
+        self.assertEqual(len(tied), 2)
+        self.assertEqual(history(tied, 2, 1)["timing_issue"], "review_tied_with_upload")
+
+    def test_revisions_before_first_feedback_and_no_feedback_ever(self):
+        uploads = [event("upload", i, 2*i) for i in range(1, 5)]
+        timing = pd.DataFrame([history(uploads, 4, 0),
+                               history(uploads + [event("review", 2, 5)], 4, 1),
+                               history(uploads, 5, 0)])
+        self.assertEqual(revision_breakdown(timing).tolist(), [1, 1, 1, 3])
+
+    def test_age_exclusions_apply_only_to_abandoned_reports_and_rerank(self):
+        reports = pd.DataFrame({
+            "change_number": range(6), "status": ["MERGED"] * 2 + ["ABANDONED"] * 4,
+            PATCHES: [1, 2, 1, 2, 3, 5], METRIC: [2, 0, 0, 1, 0, 1],
+            "created_utc": "2024-02-01",
+            "closed_utc": pd.Timestamp("2024-02-01") + pd.to_timedelta([900, 2, 1, 364, 365, 730], unit="D"),
+        })
+        reports[GROUP] = pd.Categorical(["1", "2", "1", "2", "3–4", "5+"], categories=LABELS)
+        rows = []
+        for number, ps, count in reports[["change_number", PATCHES, METRIC]].itertuples(index=False, name=None):
+            uploads = [event("upload", i, i) for i in range(1, ps+1)]
+            rows.append(dict(history(uploads + [event("review", ps, ps+1)] * count, ps, count),
+                             change_number=number))
+        results, groups, timing = status_tables(reports, pd.DataFrame(rows), permutations=9)
+        by_scope = results.set_index("scope")
+        self.assertEqual(by_scope.loc["all_except_abandoned_365d_plus", "reports"], 4)
+        self.assertEqual(by_scope.loc["abandoned_under_730d", "reports"], 3)
+        self.assertAlmostEqual(by_scope.loc["abandoned_under_365d", "spearman_rho"], 1)
+        self.assertAlmostEqual(by_scope.loc["merged", "spearman_rho"], -1)
+        self.assertEqual(groups.loc[groups.scope == "merged", "reports"].sum(), 2)
+        self.assertEqual(timing.loc[(timing.scope == "abandoned") &
+                                    (timing.unit == "revision"), "count"].sum(), 7)
 
 
 if __name__ == "__main__":
