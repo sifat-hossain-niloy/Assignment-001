@@ -1,0 +1,5 @@
+scope,minimum_lines,reports,total_comments,spearman_rho,dataset
+all_projects,0,4202,7550,0.2344454139,"Full dataset  /  4,202 reports"
+all_projects,10,2811,6898,0.1501464893,"Full dataset  /  4,202 reports"
+excluding_specs,0,4167,6689,0.2255006807,"Full dataset  /  4,202 reports"
+excluding_specs,10,2782,6042,0.1380598829,"Full dataset  /  4,202 reports"

@@ -1,0 +1,8 @@
+dataset,unit,timing,count,denominator,percent
+"Full dataset  /  4,202 reports",report,before_second,411,2032,20.22637795
+"Full dataset  /  4,202 reports",report,between_second_and_final,459,2032,22.58858268
+"Full dataset  /  4,202 reports",report,after_final,232,2032,11.41732283
+"Full dataset  /  4,202 reports",report,no_feedback,930,2032,45.76771654
+"Full dataset  /  4,202 reports",revision,revisions_with_new_feedback,1649,7786,21.1790393
+"Full dataset  /  4,202 reports",revision,revisions_with_earlier_feedback_only,1655,7786,21.25610069
+"Full dataset  /  4,202 reports",revision,revisions_without_prior_feedback,4482,7786,57.56486001

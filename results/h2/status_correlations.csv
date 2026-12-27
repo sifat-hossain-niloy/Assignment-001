@@ -1,0 +1,7 @@
+scope,reports,spearman_rho,p_two_sided,permutations,seed,multi_reports,multi_spearman_rho,dataset
+merged,3554,0.4637701614,1e-05,99999,202611,1736,0.3676215363,"Full dataset  /  4,202 reports"
+abandoned,648,0.3603374447,1e-05,99999,202611,297,0.2682227172,"Full dataset  /  4,202 reports"
+abandoned_under_365d,543,0.3316023732,,,,222,0.2888388533,"Full dataset  /  4,202 reports"
+all_except_abandoned_365d_plus,4097,0.4484785395,,,,1958,0.3572949279,"Full dataset  /  4,202 reports"
+abandoned_under_730d,587,0.3488721225,,,,251,0.2566238165,"Full dataset  /  4,202 reports"
+all_except_abandoned_730d_plus,4141,0.4485423594,,,,1987,0.3517559169,"Full dataset  /  4,202 reports"

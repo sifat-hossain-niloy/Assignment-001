@@ -1,0 +1,3 @@
+dataset,scope,reports,spearman_rho,p_two_sided,permutations,seed
+"Full dataset  /  4,202 reports",all_reports,4202,0.2344454139,1e-05,99999,202611
+"Full dataset  /  4,202 reports",exploratory_10_plus_lines,2811,0.1501464893,,,

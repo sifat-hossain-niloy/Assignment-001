@@ -1,0 +1,6 @@
+dataset,size_group,reports,total_comments,mean,median,with_feedback,feedback_percent
+"Full dataset  /  4,202 reports",0–9,1391,652,0.4687275341,0,371,26.67145938
+"Full dataset  /  4,202 reports",10–49,1005,946,0.9412935323,0,366,36.41791045
+"Full dataset  /  4,202 reports",50–99,505,880,1.742574257,0,232,45.94059406
+"Full dataset  /  4,202 reports",100–199,465,961,2.066666667,0,210,45.16129032
+"Full dataset  /  4,202 reports",200+,836,4111,4.917464115,0,389,46.53110048
