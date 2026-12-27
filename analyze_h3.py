@@ -23,7 +23,7 @@ import seaborn as sns
 
 from prepare_dataset import BUILD_RESULT, CHECK_TAG, ZUUL_ID, utc
 from review_analysis import PERMUTATIONS, SEED, box_plot, group_summary
-from visualize_comments import BLUE, GRID, INK, METRIC, TEAL, dataset_label, figure, read_reports
+from review_plots import BLUE, INK, METRIC, TEAL, dataset_label, read_reports, single_panel
 
 
 DEFAULT_CSV = Path("data/analysis/first_200/analysis_dataset.csv")
@@ -193,7 +193,7 @@ def audit_history(valid, path):
 
 def rate_plot(summary, label, period, excluded):
     n = summary.reports.sum()
-    fig, ax = figure(
+    fig, ax = single_panel(
         "Reports receiving feedback after CI",
         f"At least one qualifying comment after the first check. {n:,} reports compared, {excluded:,} missing results excluded.",
         label, period,
@@ -214,7 +214,6 @@ def rate_plot(summary, label, period, excluded):
     ax.set_yticks([0, 1], ["Failed", "Passed"], weight="bold")
     ax.xaxis.set_major_formatter(PercentFormatter(xmax=100, decimals=0))
     ax.set_xlabel("Reports with post-CI feedback", labelpad=10, color=INK)
-    ax.grid(axis="x", color=GRID)
     return fig
 
 

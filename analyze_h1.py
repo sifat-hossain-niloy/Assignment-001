@@ -11,15 +11,15 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-from matplotlib.ticker import MaxNLocator, NullLocator, StrMethodFormatter
+from matplotlib.ticker import NullLocator
 import numpy as np
 import pandas as pd
 import seaborn as sns
 
 import review_analysis as analysis
 from review_analysis import PERMUTATIONS, SEED
-from visualize_comments import (
-    GRID, INK, METRIC, MUTED, TEAL, dataset_label, figure, read_reports,
+from review_plots import (
+    INK, METRIC, MUTED, TEAL, comment_axis, dataset_label, read_reports, single_panel,
 )
 
 
@@ -56,11 +56,12 @@ def group_summary(reports):
 def scatter_plot(reports, rho, label, period):
     sizes, counts = reports[SIZE], reports[METRIC]
     coefficient = f"Spearman’s ρ = {rho:.3f}" if np.isfinite(rho) else "Spearman’s ρ is undefined"
-    fig, ax = figure(
+    fig, ax = single_panel(
         "Change size and review comments",
         f"{coefficient}  •  {(counts == 0).sum():,} of {len(counts):,} reports received no written feedback.",
         label, period,
         "Each point represents one or more reports at the same coordinates. Dashed lines mark the size groups.",
+        grid="y",
     )
     # A log(1 + x) fallback keeps zero-line changes visible on future exports.
     offset = int(sizes.min() == 0)
@@ -71,17 +72,20 @@ def scatter_plot(reports, rho, label, period):
     ticks = [m * 10**k for k in range(len(str(int(sizes.max())))) for m in (1, 2, 5)]
     ticks = ([0] if offset else []) + [x for x in ticks if sizes.min() <= x <= sizes.max()]
     if ticks:
-        ax.set_xticks([x + offset for x in ticks], [f"{x:,}" for x in ticks])
+        labels = [f"{x // 1000}k" if x >= 10_000 else f"{x:,}" for x in ticks]
+        ax.set_xticks([x + offset for x in ticks], labels)
     ax.xaxis.set_minor_locator(NullLocator())
     for edge in EDGES[1:-1]:
         if sizes.min() < edge <= sizes.max():
             ax.axvline(edge - 0.5 + offset, color="#AABFC7", lw=1, ls=(0, (4, 4)), zorder=0)
     points = reports.groupby([SIZE, METRIC]).size().reset_index(name="frequency")
+    # A smaller footprint keeps nearby line counts visible in dense exports.
+    marker_scale = 0.45 if len(points) > 300 else 1
     for left, right, area, name in [(1, 2, 38, "1"), (2, 5, 100, "2–4"),
                                     (5, 10, 210, "5–9"), (10, np.inf, 430, "10+")]:
         subset = points[(points.frequency >= left) & (points.frequency < right)]
         if len(subset):
-            ax.scatter(subset[SIZE] + offset, subset[METRIC], s=area, label=name,
+            ax.scatter(subset[SIZE] + offset, subset[METRIC], s=area * marker_scale, label=name,
                        color=TEAL, alpha=0.78, edgecolor="white", linewidth=0.65)
     # Keep the key outside the data area, even if a small change has the most comments.
     fig.subplots_adjust(top=0.64)
@@ -89,13 +93,8 @@ def scatter_plot(reports, rho, label, period):
             size=11, weight="bold", va="center")
     ax.legend(loc="center left", bbox_to_anchor=(0.17, 1.10), ncols=4,
               columnspacing=1.4, handletextpad=0.4, frameon=False, labelcolor=INK, fontsize=10)
-    peak = max(counts.max(), 1)
-    ax.set_ylim(-max(0.5, peak * 0.1), peak * 1.1)
-    ax.yaxis.set_major_locator(MaxNLocator(nbins=9, integer=True))
-    ax.set_yticks([t for t in ax.get_yticks() if 0 <= t <= peak])
-    ax.grid(axis="y", color=GRID)
+    comment_axis(ax, int(counts.max()), axis="y")
     ax.set_xlabel(f"Lines changed in the latest patch set  ({scale})", color=INK, labelpad=10)
-    ax.set_ylabel("Review comments per report", color=INK, labelpad=9)
     return fig
 
 

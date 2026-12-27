@@ -14,15 +14,15 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-from matplotlib.ticker import MaxNLocator
+from matplotlib.ticker import MaxNLocator, NullLocator
 import numpy as np
 import pandas as pd
 import seaborn as sns
 
 from prepare_dataset import utc
 from review_analysis import PERMUTATIONS, SEED, box_plot, group_summary, spearman
-from visualize_comments import (
-    BLUE, GRID, INK, METRIC, MUTED, TEAL, dataset_label, figure, read_reports,
+from review_plots import (
+    BLUE, INK, METRIC, TEAL, comment_axis, dataset_label, read_reports, single_panel,
 )
 
 
@@ -202,34 +202,39 @@ def scatter_plot(reports, rho, label, period):
     subtitle = f"Spearman’s ρ = {rho:.3f}" if np.isfinite(rho) else "Spearman’s ρ is undefined"
     note = ("Marker size increases with the number of reports at each point." if compact else
             "A dot represents one report. Numbers show how many reports share the same coordinates.")
-    fig, ax = figure(
+    fig, ax = single_panel(
         "Patch sets and review comments",
         f"{subtitle}  •  {(reports[METRIC] == 0).sum():,} of {len(reports):,} reports received no written feedback.",
         label, period, note + " Dashed lines mark group boundaries.",
+        grid="y",
     )
     for edge in EDGES[1:-1]:
         if edge <= n:
             ax.axvline(edge - 0.5, color="#AABFC7", lw=1, ls=(0, (4, 4)), zorder=0)
-    points = reports.groupby([PATCHES, METRIC]).size()
-    for (x, y), count in points.items():
-        if compact:
-            ax.scatter(x, y, s=20 + 48 * np.log2(count), color=TEAL, alpha=0.68, linewidth=0)
-        elif count == 1:
-            ax.scatter(x, y, s=45, color=TEAL, linewidth=0)
-        else:
+    points = reports.groupby([PATCHES, METRIC]).size().reset_index(name="frequency")
+    if compact:
+        ax.scatter(points[PATCHES], points[METRIC], s=20 + 36 * np.log2(points.frequency),
+                   color=TEAL, alpha=0.68, linewidth=0)
+    else:
+        for x, y, count in points.itertuples(index=False, name=None):
+            if count == 1:
+                ax.scatter(x, y, s=45, color=TEAL, linewidth=0)
+                continue
             ax.text(x, y, f"{count:,}", ha="center", va="center", weight="bold", size=9,
                     color="white", bbox=dict(boxstyle="round,pad=0.23", fc=TEAL, ec="none"))
-    ax.set_xlim(0.5, n + 0.5)
-    ax.set_ylim(-max(0.8, peak * 0.06), peak + max(0.8, peak * 0.06))
-    if n <= 20:
-        ax.set_xticks(range(1, n + 1))
+    xlabel = "Patch sets per report, including the initial upload"
+    if n > 26:
+        ax.set_xscale("log")
+        ax.set_xlim(0.85, n * 1.12)
+        ticks = [x for x in (1, 2, 3, 4, 5, 7, 10, 15, 20, 30, 50, 70, 100, 150, 200) if x <= n]
+        ax.set_xticks(ticks, labels=ticks)
+        ax.xaxis.set_minor_locator(NullLocator())
+        xlabel += "  ·  log scale"
     else:
-        ax.xaxis.set_major_locator(MaxNLocator(nbins=15, integer=True))
-    ax.yaxis.set_major_locator(MaxNLocator(nbins=9, integer=True))
-    ax.set_yticks([tick for tick in ax.get_yticks() if 0 <= tick <= peak])
-    ax.grid(axis="y", color=GRID)
-    ax.set_xlabel("Patch sets per report, including the initial upload", color=INK, labelpad=10)
-    ax.set_ylabel("Review comments per report", color=INK, labelpad=9)
+        ax.set_xlim(0.5, n + 0.5)
+        ax.set_xticks(range(1, n + 1, 1 if n <= 20 else 2))
+    comment_axis(ax, int(peak), axis="y")
+    ax.set_xlabel(xlabel, color=INK, labelpad=10)
     return fig
 
 
@@ -242,7 +247,7 @@ def timing_plot(timing, label, period):
                 if n else "No reports with multiple patch sets and clear timing.")
     if len(multi) > n:
         subtitle += f" Excluded {len(multi) - n:,} unclear histories."
-    fig, ax = figure(
+    fig, ax = single_panel(
         "When did reviewers first comment?",
         subtitle,
         label, period,
@@ -261,7 +266,6 @@ def timing_plot(timing, label, period):
     ax.set_ylim(len(values) - 0.5, -0.5)
     ax.set_xlim(0, values.max() * 1.32)
     ax.xaxis.set_major_locator(MaxNLocator(nbins=7, integer=True))
-    ax.grid(axis="x", color=GRID)
     ax.set_xlabel("Number of reports", color=INK, labelpad=10)
     return fig
 
